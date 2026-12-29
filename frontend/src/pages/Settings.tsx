@@ -21,25 +21,44 @@ export function SettingsPage({ meta }: { meta: Meta }) {
         resource_refresh_seconds: form?.resource_refresh_seconds,
       }),
     }),
-    onSuccess: async (updated) => { setForm(updated); await client.invalidateQueries({ queryKey: ["settings"] }); },
+    onSuccess: async (updated) => {
+      setForm(updated);
+      client.setQueryData(["settings"], updated);
+      await client.invalidateQueries({ queryKey: ["settings"] });
+    },
   });
-  const setNumber = (key: keyof UserSettings, value: number) => setForm((current) => current ? { ...current, [key]: value } : current);
+  const setNumber = (key: keyof UserSettings, value: number) => {
+    save.reset();
+    setForm((current) => current ? { ...current, [key]: value } : current);
+  };
+  const dirty = Boolean(
+    form
+      && query.data
+      && (
+        form.default_duration_minutes !== query.data.default_duration_minutes
+        || form.internal_free_reserve_gb !== query.data.internal_free_reserve_gb
+        || form.external_free_reserve_percent !== query.data.external_free_reserve_percent
+        || form.resource_refresh_seconds !== query.data.resource_refresh_seconds
+      ),
+  );
 
   return (
     <div className="page settings-page">
       <div className="page-heading"><span className="eyebrow">LOCAL STUDIO POLICY</span><h1>Settings</h1><p>Conservative defaults for a low-memory Windows production workstation.</p></div>
       <div className="settings-layout">
         <Panel title="Production defaults" eyebrow="PROJECT INTAKE">
-          {query.isLoading || !form ? <LoadingBlock /> : (
-            <form className="settings-form" onSubmit={(event) => { event.preventDefault(); save.mutate(); }}>
+          <ErrorNotice error={query.error} onRetry={() => query.refetch()} />
+          {query.isLoading ? <LoadingBlock /> : form ? (
+            <form className="settings-form" onSubmit={(event) => { event.preventDefault(); if (dirty) save.mutate(); }}>
               <label><div><strong>Default documentary duration</strong><span>Planning target before narration exists</span></div><div className="number-control"><input type="number" min={2} max={180} value={form.default_duration_minutes} onChange={(event) => setNumber("default_duration_minutes", Number(event.target.value))} /><em>minutes</em></div></label>
               <label><div><strong>Internal free-space reserve</strong><span>Stored now; future temporary jobs will use this gate</span></div><div className="number-control"><input type="number" min={5} max={500} value={form.internal_free_reserve_gb} onChange={(event) => setNumber("internal_free_reserve_gb", Number(event.target.value))} /><em>GB</em></div></label>
               <label><div><strong>External SSD reserve</strong><span>Stored now; future large jobs will use this gate</span></div><div className="number-control"><input type="number" min={5} max={80} value={form.external_free_reserve_percent} onChange={(event) => setNumber("external_free_reserve_percent", Number(event.target.value))} /><em>%</em></div></label>
               <label><div><strong>Resource refresh</strong><span>Live local telemetry interval</span></div><div className="number-control"><input type="number" min={1} max={30} value={form.resource_refresh_seconds} onChange={(event) => setNumber("resource_refresh_seconds", Number(event.target.value))} /><em>seconds</em></div></label>
-              <ErrorNotice error={query.error ?? save.error} />
-              <button className="button primary" disabled={save.isPending}><Save size={16} /> {save.isPending ? "Saving revision…" : "Save local settings"}</button>
+              <ErrorNotice error={save.error} />
+              {save.isSuccess && <div className="notice success" role="status"><ShieldCheck /><div><strong>Settings saved</strong><span>The local settings revision is up to date.</span></div></div>}
+              <button className="button primary" disabled={!dirty || save.isPending}><Save size={16} /> {save.isPending ? "Saving revision…" : dirty ? "Save local settings" : "Settings up to date"}</button>
             </form>
-          )}
+          ) : null}
         </Panel>
         <div className="settings-aside">
           <Panel title="Network boundary" eyebrow="SECURITY">

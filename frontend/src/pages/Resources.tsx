@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Cpu, Gauge, HardDrive, MemoryStick, ServerCog } from "lucide-react";
 import { api, formatBytes } from "../api";
-import { Meter, Panel, StatusBadge } from "../components/ui";
+import { ErrorNotice, Meter, Panel, StatusBadge } from "../components/ui";
 import type { ResourceSnapshot } from "../types";
 
 interface HardwareEnvelope {
@@ -51,6 +51,7 @@ export function ResourceMonitor({ resource }: { resource: ResourceSnapshot | nul
       </div>
 
       <Panel title="Latest capability report" eyebrow="HARDWARE & RUNTIMES">
+        <ErrorNotice error={hardware.error} onRetry={() => hardware.refetch()} />
         {report ? (
           <div className="capability-grid">
             <Capability label="Operating system" value={`${report.os.system} ${report.os.release} · ${report.os.machine}`} />

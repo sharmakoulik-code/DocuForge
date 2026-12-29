@@ -69,3 +69,28 @@ export function formatBytes(value: number | null | undefined): string {
 export function formatPercent(value: number | null | undefined): string {
   return value == null ? "—" : `${Math.round(value)}%`;
 }
+
+export function formatLocalDate(value: string | null | undefined): string {
+  if (!value) return "Date unavailable";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return "Date unavailable";
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(parsed);
+}
+
+export function storageFolderError(value: string): string | null {
+  if (!value) return "Enter a folder name.";
+  if (value === "." || value === "..") return "Use a normal folder name.";
+  if (/[\\/:\u0000-\u001f]/.test(value)) return "Do not use slashes, a colon, or control characters.";
+  if (/[. ]$/.test(value)) return "The folder name cannot end with a dot or space.";
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(value)) {
+    return "Use 1–80 letters, numbers, dots, underscores, or hyphens.";
+  }
+  const stem = value.split(".", 1)[0].toUpperCase();
+  if (["CON", "PRN", "AUX", "NUL"].includes(stem) || /^(COM|LPT)[1-9]$/.test(stem)) {
+    return "That name is reserved by Windows.";
+  }
+  return null;
+}

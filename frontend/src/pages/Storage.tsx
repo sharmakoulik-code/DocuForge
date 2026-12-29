@@ -1,13 +1,17 @@
+import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Database, HardDrive, RefreshCw, ShieldAlert, Usb } from "lucide-react";
 import { useState } from "react";
-import { api, formatBytes, jsonBody } from "../api";
-import { ErrorNotice, Meter, Panel, StatusBadge } from "../components/ui";
+import { api, formatBytes, jsonBody, storageFolderError } from "../api";
+import { ErrorNotice, LoadingBlock, Meter, Panel, StatusBadge } from "../components/ui";
 import type { StorageResponse, Volume } from "../types";
 
 export function StorageManager() {
   const client = useQueryClient();
   const [folderName, setFolderName] = useState("DocuForgeData");
+  const [pendingInternal, setPendingInternal] = useState<Volume | null>(null);
+  const [successMessage, setSuccessMessage] = useState("");
+  const folderError = storageFolderError(folderName);
   const query = useQuery({
     queryKey: ["storage"],
     queryFn: () => api<StorageResponse>("/api/v1/storage"),
@@ -23,7 +27,10 @@ export function StorageManager() {
           allow_internal: allowInternal,
         }),
       }),
-    onSuccess: async () => {
+    onMutate: () => setSuccessMessage(""),
+    onSuccess: async (_configuration, variables) => {
+      setPendingInternal(null);
+      setSuccessMessage(`${variables.volume.label} is now the project storage location.`);
       await Promise.all([
         client.invalidateQueries({ queryKey: ["storage"] }),
         client.invalidateQueries({ queryKey: ["projects"] }),
@@ -58,8 +65,11 @@ export function StorageManager() {
         </Panel>
       </div>
 
-      <Panel title="Available volumes" eyebrow="LIVE SYSTEM INVENTORY" action={<label className="folder-name"><span>Root folder</span><input value={folderName} maxLength={80} onChange={(event) => setFolderName(event.target.value)} /></label>}>
-        <ErrorNotice error={query.error ?? select.error} />
+      <Panel title="Available volumes" eyebrow="LIVE SYSTEM INVENTORY" action={<label className="folder-name"><span>Root folder</span><input value={folderName} maxLength={80} aria-invalid={Boolean(folderError)} aria-describedby="folder-name-help" onChange={(event) => { setFolderName(event.target.value); setSuccessMessage(""); select.reset(); }} /></label>}>
+        <p id="folder-name-help" className={`field-hint ${folderError ? "danger" : ""}`}>{folderError ?? "A DocuForge marker and projects folder will be created here."}</p>
+        <ErrorNotice error={query.error ?? select.error} onRetry={() => query.refetch()} />
+        {successMessage && <div className="notice success" role="status"><CheckCircle2 /><div><strong>Storage updated</strong><span>{successMessage}</span></div></div>}
+        {query.isLoading && <LoadingBlock label="Scanning local volumes…" />}
         <div className="volume-list">
           {(query.data?.volumes ?? []).map((volume) => (
             <article className="volume-card" key={volume.volume_id}>
@@ -71,12 +81,15 @@ export function StorageManager() {
               </div>
               <button
                 className="button secondary"
-                disabled={!volume.writable || select.isPending || configuration?.volume_id === volume.volume_id}
+                disabled={!volume.writable || Boolean(folderError) || select.isPending || configuration?.volume_id === volume.volume_id}
                 onClick={() => {
-                  const allowInternal = volume.is_external || window.confirm(
-                    "Windows reports this as an internal volume. DocuForge recommends an external SSD. Use it anyway?",
-                  );
-                  if (allowInternal) select.mutate({ volume, allowInternal: !volume.is_external });
+                  setSuccessMessage("");
+                  select.reset();
+                  if (volume.is_external) {
+                    select.mutate({ volume, allowInternal: false });
+                  } else {
+                    setPendingInternal(volume);
+                  }
                 }}
               >
                 {configuration?.volume_id === volume.volume_id ? "Selected" : volume.writable ? "Use this volume" : "Read-only"}
@@ -87,7 +100,22 @@ export function StorageManager() {
         </div>
       </Panel>
 
-      <div className="notice subtle"><ShieldAlert size={18} /><div><strong>Disconnect protection</strong><span>DocuForge verifies the marker before external writes. It will not write to a different disk that later receives the same drive letter.</span></div></div>
+      <Dialog.Root open={Boolean(pendingInternal)} onOpenChange={(open) => { if (!open) setPendingInternal(null); }}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="dialog-overlay" />
+          <Dialog.Content className="dialog-content compact-dialog">
+            <div className="dialog-top"><div><span className="eyebrow">STORAGE SAFETY CHECK</span><Dialog.Title>Use an internal volume?</Dialog.Title><Dialog.Description>Windows reports {pendingInternal?.label ?? "this volume"} as internal storage.</Dialog.Description></div></div>
+            <div className="notice warning"><ShieldAlert /><div><strong>External SSD storage is recommended.</strong><span>Project manifests and future large production files may consume this volume. DocuForge will never silently delete originals.</span></div></div>
+            <ErrorNotice error={select.error} />
+            <div className="dialog-actions">
+              <Dialog.Close className="button ghost">Cancel</Dialog.Close>
+              <button type="button" className="button danger" disabled={select.isPending || !pendingInternal} onClick={() => pendingInternal && select.mutate({ volume: pendingInternal, allowInternal: true })}>{select.isPending ? "Selecting…" : "Use internal volume"}</button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      <div className="notice subtle"><ShieldAlert size={18} /><div><strong>Disconnect protection</strong><span>DocuForge verifies the marker and live volume identity before project writes. A changed drive letter can be recovered without trusting the letter alone.</span></div></div>
     </div>
   );
 }

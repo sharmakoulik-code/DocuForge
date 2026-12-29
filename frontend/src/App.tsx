@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Bell, CircleHelp, Wifi } from "lucide-react";
+import { Wifi } from "lucide-react";
 import { useEffect, useState } from "react";
 import { bootstrap } from "./api";
 import { Sidebar, pageTitles, type PageKey } from "./components/Sidebar";
@@ -24,11 +24,15 @@ export default function App() {
   const [page, setPage] = useState<PageKey>(initialPage);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [resource, setResource] = useState<ResourceSnapshot | null>(null);
+  const [connection, setConnection] = useState<"connecting" | "live" | "reconnecting">("connecting");
   const meta = useQuery({ queryKey: ["meta"], queryFn: bootstrap, staleTime: Infinity, retry: 2 });
 
   useEffect(() => {
     if (!meta.data) return;
+    setConnection("connecting");
     const source = new EventSource("/api/v1/system/resources/events");
+    source.onopen = () => setConnection("live");
+    source.onerror = () => setConnection("reconnecting");
     source.onmessage = (event) => {
       try { setResource(JSON.parse(event.data) as ResourceSnapshot); } catch { /* Ignore malformed single event; stream will continue. */ }
     };
@@ -41,6 +45,24 @@ export default function App() {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [mobileOpen]);
+
+  useEffect(() => {
+    document.title = `${pageTitles[page]} — DocuForge`;
+  }, [page]);
+
   const navigate = (next: PageKey) => {
     setPage(next);
     const url = new URL(window.location.href);
@@ -52,13 +74,13 @@ export default function App() {
     return <main className="boot-screen"><div className="boot-mark">D<span>F</span></div><LoadingBlock label="Starting local production studio…" /></main>;
   }
   if (meta.error || !meta.data) {
-    return <main className="boot-screen"><div className="boot-mark">D<span>F</span></div><ErrorNotice error={meta.error ?? new Error("Local API did not answer")} /><p>Start DocuForge with the one-click launcher, then reload this page.</p></main>;
+    return <main className="boot-screen"><div className="boot-mark">D<span>F</span></div><ErrorNotice error={meta.error ?? new Error("Local API did not answer")} onRetry={() => meta.refetch()} /><p>Start DocuForge with START-DOCUFORGE.cmd, then retry.</p></main>;
   }
 
   const content = (() => {
     switch (page) {
       case "new": return <NewDocumentary navigate={navigate} />;
-      case "projects": return <Projects />;
+      case "projects": return <Projects navigate={navigate} />;
       case "storage": return <StorageManager />;
       case "resources": return <ResourceMonitor resource={resource} />;
       case "settings": return <SettingsPage meta={meta.data} />;
@@ -69,19 +91,22 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      <a className="skip-link" href="#main-content">Skip to main content</a>
       <Sidebar active={page} onNavigate={navigate} mobileOpen={mobileOpen} onMobileToggle={() => setMobileOpen((open) => !open)} />
       <div className="studio-main">
         <header className="topbar">
-          <div><span>DOCUFORGE / M1</span><strong>{pageTitles[page]}</strong></div>
+          <div><span>DOCUFORGE / v{meta.data.version}</span><strong>{pageTitles[page]}</strong></div>
           <div className="topbar-actions">
-            <div className="connection-pill"><Wifi size={14} /><span>Local</span><i /></div>
-            <button className="icon-button" aria-label="Help is not available in M1" title="Help centre is planned for a later milestone" disabled><CircleHelp /></button>
-            <button className="icon-button" aria-label="Notifications are not available in M1" title="Notifications are planned for a later milestone" disabled><Bell /></button>
+            <div className={`connection-pill ${connection}`} aria-live="polite" title="Live connection to the local DocuForge API">
+              <Wifi size={14} />
+              <span>{connection === "live" ? "Local · live" : connection === "connecting" ? "Connecting" : "Reconnecting"}</span>
+              <i />
+            </div>
             <div className="profile-mark" title="Private local studio">DF</div>
           </div>
         </header>
         {meta.data.public_bind_warning && <div className="public-warning">Development preview override active — normal Windows use binds only to 127.0.0.1.</div>}
-        <main className="content">{content}</main>
+        <main id="main-content" className="content" tabIndex={-1}>{content}</main>
       </div>
     </div>
   );

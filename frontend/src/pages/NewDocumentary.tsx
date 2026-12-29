@@ -1,7 +1,7 @@
 import * as Select from "@radix-ui/react-select";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, Clapperboard, Film, LockKeyhole, Sparkles } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, jsonBody } from "../api";
 import { ErrorNotice, Panel } from "../components/ui";
 import type { PageKey } from "../components/Sidebar";
@@ -17,25 +17,33 @@ export function NewDocumentary({ navigate }: { navigate: (page: PageKey) => void
     queryKey: ["settings"],
     queryFn: () => api<UserSettings>("/api/v1/settings"),
   });
-  const [topic, setTopic] = useState("");
+  const [topic, setTopic] = useState(() => sessionStorage.getItem("docuforge:new-topic") ?? "");
   const [duration, setDuration] = useState(35);
   const [aspect, setAspect] = useState("16:9");
+  const durationTouched = useRef(false);
   useEffect(() => {
-    if (settings.data) setDuration(settings.data.default_duration_minutes);
+    if (settings.data && !durationTouched.current) {
+      setDuration(settings.data.default_duration_minutes);
+    }
   }, [settings.data]);
+  useEffect(() => {
+    if (topic) sessionStorage.setItem("docuforge:new-topic", topic);
+    else sessionStorage.removeItem("docuforge:new-topic");
+  }, [topic]);
 
   const create = useMutation({
     mutationFn: () =>
       api<Project>("/api/v1/projects", {
         method: "POST",
         body: jsonBody({
-          topic,
+          topic: topic.trim(),
           target_duration_minutes: duration,
           language: "en",
           aspect_ratio: aspect,
         }),
       }),
     onSuccess: async () => {
+      sessionStorage.removeItem("docuforge:new-topic");
       await client.invalidateQueries({ queryKey: ["projects"] });
       navigate("projects");
     },
@@ -68,7 +76,7 @@ export function NewDocumentary({ navigate }: { navigate: (page: PageKey) => void
                 placeholder="How the East India Company Took Control of India"
                 autoFocus
               />
-              <small>{topic.length}/500 characters</small>
+              <small>Saved in this browser tab · {topic.length}/500 characters</small>
             </label>
 
             <div className="form-divider" />
@@ -76,7 +84,7 @@ export function NewDocumentary({ navigate }: { navigate: (page: PageKey) => void
             <div className="field-grid">
               <label>
                 <span>Target duration</span>
-                <Select.Root value={String(duration)} onValueChange={(value) => setDuration(Number(value))}>
+                <Select.Root value={String(duration)} onValueChange={(value) => { durationTouched.current = true; setDuration(Number(value)); }}>
                   <Select.Trigger className="select-trigger" aria-label="Target duration">
                     <Select.Value /><ChevronDown size={15} />
                   </Select.Trigger>
@@ -123,10 +131,10 @@ export function NewDocumentary({ navigate }: { navigate: (page: PageKey) => void
                 <button type="button" className="text-button" onClick={() => navigate("storage")}>Open Storage Manager</button>
               </div>
             )}
-            <ErrorNotice error={create.error} />
-            <button className="button primary large" disabled={!topic.trim() || !storageReady || create.isPending}>
-              {create.isPending ? <span className="spinner" /> : <Clapperboard size={18} />}
-              {create.isPending ? "Creating atomic project…" : "Create documentary draft"}
+            <ErrorNotice error={storage.error ?? settings.error ?? create.error} onRetry={() => { storage.refetch(); settings.refetch(); }} />
+            <button className="button primary large" disabled={!topic.trim() || !storageReady || storage.isLoading || create.isPending}>
+              {create.isPending || storage.isLoading ? <span className="spinner" /> : <Clapperboard size={18} />}
+              {create.isPending ? "Creating atomic project…" : storage.isLoading ? "Checking storage…" : "Create documentary draft"}
             </button>
           </form>
         </Panel>
