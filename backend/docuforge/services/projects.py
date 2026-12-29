@@ -15,9 +15,11 @@ from sqlalchemy import select
 
 from ..database import Database, ProjectIndex
 from ..files import (
+    FileLockTimeoutError,
     UnsafePathError,
     atomic_write_json,
     ensure_no_link_components,
+    exclusive_file_lock,
     read_json_file,
     resolve_inside,
     sha256_bytes,
@@ -42,6 +44,10 @@ class StorageNotConfiguredError(RuntimeError):
     pass
 
 
+class ProjectBusyError(RuntimeError):
+    pass
+
+
 def _parse_datetime(value: Any) -> datetime | None:
     if not isinstance(value, str):
         return None
@@ -57,7 +63,17 @@ class ProjectService:
         self.database = database
         self.settings_service = settings_service
 
+    def _lock_path(self) -> Path:
+        return self.database.settings.runtime_dir / "locks" / "projects.lock"
+
     def scan(self) -> list[ProjectSummary]:
+        try:
+            with exclusive_file_lock(self._lock_path()):
+                return self._scan_locked()
+        except FileLockTimeoutError as exc:
+            raise ProjectBusyError("Project storage is busy; try again") from exc
+
+    def _scan_locked(self) -> list[ProjectSummary]:
         roots: list[tuple[str, Path]] = []
         managed = self.settings_service.managed_projects_root()
         if managed is not None:
@@ -74,13 +90,18 @@ class ProjectService:
                     ensure_no_link_components(root, root)
                 except (OSError, UnsafePathError):
                     continue
-                for folder in sorted(root.iterdir(), key=lambda item: item.name.casefold()):
+                try:
+                    folders = sorted(root.iterdir(), key=lambda item: item.name.casefold())
+                except OSError:
+                    continue
+                for folder in folders:
                     if not folder.is_dir() or folder.is_symlink():
                         continue
                     manifest_path = folder / "project.json"
                     if not manifest_path.is_file() or manifest_path.is_symlink():
                         continue
                     try:
+                        ensure_no_link_components(manifest_path, root)
                         manifest_path.resolve(strict=True).relative_to(root)
                         raw, content = read_json_file(manifest_path)
                     except (OSError, ValueError):
@@ -184,6 +205,13 @@ class ProjectService:
         )
 
     def create(self, request: ProjectCreate) -> ProjectSummary:
+        try:
+            with exclusive_file_lock(self._lock_path()):
+                return self._create_locked(request)
+        except FileLockTimeoutError as exc:
+            raise ProjectBusyError("Project storage is busy; try again") from exc
+
+    def _create_locked(self, request: ProjectCreate) -> ProjectSummary:
         root = self.settings_service.managed_projects_root()
         if root is None:
             raise StorageNotConfiguredError("Choose a project storage location first")
@@ -242,6 +270,13 @@ class ProjectService:
             return self._summary(record)
 
     def patch(self, project_id: str, request: ProjectPatch) -> ProjectSummary:
+        try:
+            with exclusive_file_lock(self._lock_path()):
+                return self._patch_locked(project_id, request)
+        except FileLockTimeoutError as exc:
+            raise ProjectBusyError("Project storage is busy; try again") from exc
+
+    def _patch_locked(self, project_id: str, request: ProjectPatch) -> ProjectSummary:
         with self.database.session() as session:
             record = session.get(ProjectIndex, project_id)
             if record is None:

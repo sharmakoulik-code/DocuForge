@@ -93,6 +93,7 @@ class StorageSelectRequest(BaseModel):
 
     volume_id: str = Field(min_length=1, max_length=200)
     folder_name: str = Field(default="DocuForgeData", min_length=1, max_length=80)
+    allow_internal: bool = False
 
 
 class UserSettings(BaseModel):

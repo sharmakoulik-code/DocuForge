@@ -117,10 +117,17 @@ export function Sidebar({
 }) {
   return (
     <Tooltip.Provider delayDuration={350}>
-      <button className="mobile-menu" onClick={onMobileToggle} aria-label="Toggle navigation">
+      <button
+        className="mobile-menu"
+        onClick={onMobileToggle}
+        aria-label={mobileOpen ? "Close navigation" : "Open navigation"}
+        aria-expanded={mobileOpen}
+        aria-controls="studio-sidebar"
+      >
         {mobileOpen ? <X /> : <Menu />}
       </button>
-      <aside className={`sidebar ${mobileOpen ? "open" : ""}`}>
+      {mobileOpen && <button className="sidebar-scrim" onClick={onMobileToggle} aria-label="Close navigation" />}
+      <aside id="studio-sidebar" className={`sidebar ${mobileOpen ? "open" : ""}`} aria-label="Studio sections">
         <div className="brand">
           <div className="brand-mark">
             <span>D</span>
@@ -145,7 +152,7 @@ export function Sidebar({
                   <button
                     key={item.label}
                     type="button"
-                    disabled={disabled}
+                    aria-disabled={disabled}
                     className={item.page === active ? "active" : ""}
                     onClick={() => {
                       if (item.page) {

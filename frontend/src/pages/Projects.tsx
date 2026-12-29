@@ -2,11 +2,12 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, Edit3, Film, FolderLock, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { api, jsonBody } from "../api";
+import { api, formatLocalDate, jsonBody } from "../api";
+import type { PageKey } from "../components/Sidebar";
 import { EmptyState, ErrorNotice, LoadingBlock, Panel, StatusBadge } from "../components/ui";
 import type { Project } from "../types";
 
-export function Projects() {
+export function Projects({ navigate }: { navigate: (page: PageKey) => void }) {
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Project | null>(null);
   const query = useQuery({
@@ -25,11 +26,17 @@ export function Projects() {
     <div className="page projects-page">
       <div className="page-heading row">
         <div><span className="eyebrow">SOURCE-OF-TRUTH FILES</span><h1>Project library</h1><p>Indexed from local manifests. Database records can always be rebuilt.</p></div>
-        <label className="search-box"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search local projects" /></label>
+        <label className="search-box"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search local projects" aria-label="Search local projects" />{search && <button type="button" onClick={() => setSearch("")} aria-label="Clear project search"><X size={14} /></button>}</label>
       </div>
-      <ErrorNotice error={query.error} />
-      {query.isLoading ? <LoadingBlock label="Scanning project manifests…" /> : filtered.length === 0 ? (
-        <EmptyState title={search ? "No matching projects" : "No projects indexed"} text={search ? "Try a different title or topic." : "Configure storage and create your first topic-only draft."} />
+      <ErrorNotice error={query.error} onRetry={() => query.refetch()} />
+      {query.isLoading ? <LoadingBlock label="Scanning project manifests…" /> : query.error ? null : filtered.length === 0 ? (
+        <EmptyState
+          title={search ? "No matching projects" : "No projects indexed"}
+          text={search ? "Try a different title or topic." : "Configure storage and create your first topic-only draft."}
+          action={search
+            ? <button type="button" className="button secondary" onClick={() => setSearch("")}>Clear search</button>
+            : <button type="button" className="button primary" onClick={() => navigate("new")}>Create a draft</button>}
+        />
       ) : (
         <div className="project-grid">
           {filtered.map((project, index) => (
@@ -46,6 +53,7 @@ export function Projects() {
                   <span><CalendarClock size={14} /> {project.target_duration_minutes ? `${project.target_duration_minutes} min` : "Legacy duration"}</span>
                   <span>{project.aspect_ratio ?? "Format unknown"}</span>
                   <span>{project.root_kind}</span>
+                  <span title={project.updated_at ?? undefined}>Updated {formatLocalDate(project.updated_at)}</span>
                 </div>
                 <div className="project-actions">
                   <button className="button secondary" onClick={() => setSelected(project)}>Project details</button>
@@ -73,6 +81,12 @@ function ProjectDialog({ project, onClose }: { project: Project | null; onClose:
       setDuration(project.target_duration_minutes ?? 35);
     }
   }, [project]);
+  const dirty = Boolean(
+    project
+      && (title !== project.title
+        || topic !== project.topic
+        || duration !== (project.target_duration_minutes ?? 35)),
+  );
   const mutation = useMutation({
     mutationFn: () =>
       api<Project>(`/api/v1/projects/${project?.project_id}`, {
@@ -89,12 +103,16 @@ function ProjectDialog({ project, onClose }: { project: Project | null; onClose:
       onClose();
     },
   });
+  const requestClose = () => {
+    if (!dirty || window.confirm("Discard your unsaved project changes?")) onClose();
+  };
   return (
     <Dialog.Root
       open={Boolean(project)}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open) requestClose();
         if (open && project) {
+          mutation.reset();
           setTitle(project.title);
           setTopic(project.topic);
           setDuration(project.target_duration_minutes ?? 35);
@@ -106,12 +124,12 @@ function ProjectDialog({ project, onClose }: { project: Project | null; onClose:
         <Dialog.Content className="dialog-content">
           <div className="dialog-top"><div><span className="eyebrow">PROJECT MANIFEST</span><Dialog.Title>{project?.title}</Dialog.Title><Dialog.Description>Revision {project?.revision} · {project?.relative_folder}</Dialog.Description></div><Dialog.Close className="icon-button"><X /></Dialog.Close></div>
           {project?.editable ? (
-            <form onSubmit={(event) => { event.preventDefault(); mutation.mutate(); }}>
-              <label><span>Display title</span><input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={500} /></label>
-              <label><span>Topic</span><textarea rows={4} value={topic} onChange={(event) => setTopic(event.target.value)} maxLength={500} /></label>
-              <label><span>Target minutes</span><input type="number" min={2} max={180} value={duration} onChange={(event) => setDuration(Number(event.target.value))} /></label>
+            <form onSubmit={(event) => { event.preventDefault(); if (dirty) mutation.mutate(); }}>
+              <label><span>Display title</span><input value={title} onChange={(event) => { setTitle(event.target.value); mutation.reset(); }} maxLength={500} /></label>
+              <label><span>Topic</span><textarea rows={4} value={topic} onChange={(event) => { setTopic(event.target.value); mutation.reset(); }} maxLength={500} /></label>
+              <label><span>Target minutes</span><input type="number" min={2} max={180} value={duration} onChange={(event) => { setDuration(Number(event.target.value)); mutation.reset(); }} /></label>
               <ErrorNotice error={mutation.error} />
-              <div className="dialog-actions"><Dialog.Close className="button ghost" type="button">Cancel</Dialog.Close><button className="button primary" disabled={!title.trim() || !topic.trim() || mutation.isPending}>{mutation.isPending ? "Saving atomically…" : "Save revision"}</button></div>
+              <div className="dialog-actions"><Dialog.Close className="button ghost" type="button">Cancel</Dialog.Close><button className="button primary" disabled={!dirty || !title.trim() || !topic.trim() || !Number.isFinite(duration) || mutation.isPending}>{mutation.isPending ? "Saving atomically…" : dirty ? "Save revision" : "No changes"}</button></div>
             </form>
           ) : (
             <div className="read-only-detail"><FolderLock /><div><strong>This manifest is preserved read-only.</strong><p>Legacy and offline projects are indexed without silent schema migration or modification.</p></div></div>

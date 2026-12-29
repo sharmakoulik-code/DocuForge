@@ -45,9 +45,54 @@ export function Dashboard({
   const activeJobs = (jobs.data?.jobs ?? []).filter((job) =>
     ["queued", "running", "waiting_for_storage"].includes(job.status),
   );
+  const storageReady = Boolean(storage.data?.configuration.online);
+  const scanComplete = Boolean(
+    (jobs.data?.jobs ?? []).find(
+      (job) => job.job_type === "hardware_scan" && job.status === "completed",
+    ),
+  );
+  const hasDraft = projectList.some((project) => project.editable);
+  const setupComplete = storageReady && scanComplete && hasDraft;
 
   return (
     <div className="page dashboard-page">
+      {!setupComplete && !storage.isLoading && !projects.isLoading && (
+        <section className="setup-guide" aria-labelledby="setup-guide-title">
+          <div className="setup-guide-copy">
+            <span className="eyebrow">FIRST-RUN GUIDE</span>
+            <h2 id="setup-guide-title">Prepare the local studio</h2>
+            <p>Complete these real foundation steps before production work begins.</p>
+          </div>
+          <div className="setup-steps">
+            <SetupStep
+              number="1"
+              complete={storageReady}
+              title="Choose project storage"
+              detail={storageReady ? "Storage is online" : "Select your external SSD"}
+              onClick={() => navigate("storage")}
+            />
+            <SetupStep
+              number="2"
+              complete={scanComplete}
+              title="Scan this computer"
+              detail={scanComplete ? "Capability report saved" : "Detect hardware and runtimes"}
+              onClick={() => scan.mutate()}
+              pending={scan.isPending}
+            />
+            <SetupStep
+              number="3"
+              complete={hasDraft}
+              title="Create the first draft"
+              detail={hasDraft ? "Local project manifest ready" : storageReady ? "Start with a documentary topic" : "Available after storage setup"}
+              onClick={() => navigate("new")}
+              disabled={!storageReady}
+            />
+          </div>
+        </section>
+      )}
+
+      <ErrorNotice error={storage.error ?? jobs.error ?? scan.error} onRetry={() => { storage.refetch(); jobs.refetch(); if (scan.error) scan.mutate(); }} />
+
       <section className="studio-hero">
         <div className="hero-copy">
           <span className="eyebrow">LOCAL PRODUCTION CONTROL</span>
@@ -57,8 +102,13 @@ export function Dashboard({
             future production stages stay locked until their milestones are approved.
           </p>
           <div className="hero-actions">
-            <button className="button primary" onClick={() => navigate("new")}>
-              <Film size={17} /> Start a documentary
+            <button
+              className="button primary"
+              onClick={() => navigate(storageReady ? "new" : "storage")}
+              disabled={storage.isLoading}
+            >
+              {storageReady ? <Film size={17} /> : <HardDrive size={17} />}
+              {storage.isLoading ? "Checking storage…" : storageReady ? "Start a documentary" : "Choose project storage"}
             </button>
             <button className="button ghost" onClick={() => navigate("projects")}>
               Open project library <ArrowRight size={16} />
@@ -103,9 +153,9 @@ export function Dashboard({
         <Metric
           icon={<HardDrive />}
           label="Project storage"
-          value={storage.data?.configuration.online ? "Online" : "Not configured"}
-          note={storage.data?.configuration.source ?? "Select an external SSD"}
-          warning={!storage.data?.configuration.online}
+          value={storage.isLoading ? "Checking…" : storageReady ? "Online" : "Not configured"}
+          note={storage.isLoading ? "Reading local volumes" : storage.data?.configuration.source ?? "Select an external SSD"}
+          warning={!storage.isLoading && !storageReady}
         />
         <Metric
           icon={<Clock3 />}
@@ -121,9 +171,13 @@ export function Dashboard({
           eyebrow="PROJECT LIBRARY"
           action={<button className="text-button" onClick={() => navigate("projects")}>View all <ArrowRight size={14} /></button>}
         >
-          <ErrorNotice error={projects.error} />
-          {!projects.isLoading && projectList.length === 0 ? (
-            <EmptyState title="No projects yet" text="Choose storage, then create a topic-only documentary draft." />
+          <ErrorNotice error={projects.error} onRetry={() => projects.refetch()} />
+          {!projects.isLoading && !projects.error && projectList.length === 0 ? (
+            <EmptyState
+              title="No projects yet"
+              text="Choose storage, then create a topic-only documentary draft."
+              action={<button type="button" className="button secondary" onClick={() => navigate(storageReady ? "new" : "storage")}>{storageReady ? "Create a draft" : "Choose storage"}</button>}
+            />
           ) : (
             <div className="project-rows">
               {projectList.slice(0, 4).map((project) => (
@@ -151,7 +205,7 @@ export function Dashboard({
             <ReadinessRow ok title="Internal database" detail="SQLite WAL control plane" />
             <ReadinessRow ok title="Local network policy" detail="Loopback-only by default" />
             <ReadinessRow
-              ok={Boolean((jobs.data?.jobs ?? []).find((job) => job.job_type === "hardware_scan" && job.status === "completed"))}
+              ok={scanComplete}
               title="Capability report"
               detail="Detect runtimes without loading models"
               onClick={() => scan.mutate()}
@@ -180,6 +234,32 @@ export function Dashboard({
         </Panel>
       )}
     </div>
+  );
+}
+
+function SetupStep({
+  number,
+  complete,
+  title,
+  detail,
+  onClick,
+  pending = false,
+  disabled = false,
+}: {
+  number: string;
+  complete: boolean;
+  title: string;
+  detail: string;
+  onClick: () => void;
+  pending?: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <button type="button" className={complete ? "complete" : ""} onClick={onClick} disabled={complete || pending || disabled}>
+      <span className="setup-step-mark">{complete ? <CheckCircle2 /> : pending ? <RefreshCw className="spin" /> : number}</span>
+      <span><strong>{title}</strong><small>{pending ? "Working…" : detail}</small></span>
+      {!complete && !pending && !disabled && <ArrowRight />}
+    </button>
   );
 }
 

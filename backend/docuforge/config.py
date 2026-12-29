@@ -33,6 +33,7 @@ class AppSettings:
     csrf_token: str = field(default_factory=lambda: secrets.token_urlsafe(32))
     max_json_body_bytes: int = 1_048_576
     projects_root_override: Path | None = None
+    launch_id: str | None = None
     test_mode: bool = False
 
     @classmethod
@@ -73,6 +74,7 @@ class AppSettings:
             projects_root_override=(
                 Path(projects_override).expanduser().resolve() if projects_override else None
             ),
+            launch_id=os.environ.get("DOCUFORGE_LAUNCH_ID") or None,
             test_mode=_env_bool("DOCUFORGE_TEST_MODE"),
         )
 

@@ -8,14 +8,18 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 import webbrowser
 from datetime import UTC, datetime
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import IO
+from typing import TextIO
 
+import psutil
 from sqlalchemy import select
 
 from .config import AppSettings
@@ -23,28 +27,74 @@ from .database import Database, ServiceCommand
 from .files import atomic_write_json
 from .migrations import upgrade_database
 
+LOG_MAX_BYTES = 2 * 1024 * 1024
+LOG_BACKUP_COUNT = 3
+
 
 class Supervisor:
     def __init__(self, settings: AppSettings):
         self.settings = settings
         settings.ensure_directories()
         self.database = Database(settings)
-        self.children: dict[str, subprocess.Popen] = {}
-        self.log_handles: dict[str, IO[str]] = {}
+        self.children: dict[str, subprocess.Popen[str]] = {}
+        self.log_threads: dict[str, threading.Thread] = {}
+        self.service_loggers: dict[str, logging.Logger] = {}
+        self.launch_id = str(uuid.uuid4())
+        self.started_at = datetime.now(UTC)
+        self.process_create_time = psutil.Process().create_time()
         self.stopping = False
         self.logger = self._logger()
 
     def _logger(self) -> logging.Logger:
-        logger = logging.getLogger("docuforge.supervisor")
+        identity = abs(hash(str(self.settings.data_root.resolve())))
+        logger = logging.getLogger(f"docuforge.supervisor.{identity}")
         logger.setLevel(logging.INFO)
+        logger.propagate = False
         if not logger.handlers:
-            handler = logging.FileHandler(
-                self.settings.logs_dir / "supervisor.log", encoding="utf-8"
+            handler = RotatingFileHandler(
+                self.settings.logs_dir / "supervisor.log",
+                maxBytes=LOG_MAX_BYTES,
+                backupCount=LOG_BACKUP_COUNT,
+                encoding="utf-8",
             )
             handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
             logger.addHandler(handler)
             logger.addHandler(logging.StreamHandler())
         return logger
+
+    def _service_logger(self, service: str) -> logging.Logger:
+        existing = self.service_loggers.get(service)
+        if existing is not None:
+            return existing
+        logger = logging.getLogger(f"{self.logger.name}.{service}")
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
+        handler = RotatingFileHandler(
+            self.settings.logs_dir / f"{service}.log",
+            maxBytes=LOG_MAX_BYTES,
+            backupCount=LOG_BACKUP_COUNT,
+            encoding="utf-8",
+        )
+        handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+        logger.addHandler(handler)
+        self.service_loggers[service] = logger
+        return logger
+
+    def _close_service_logger(self, service: str) -> None:
+        logger = self.service_loggers.pop(service, None)
+        if logger is None:
+            return
+        for handler in list(logger.handlers):
+            handler.close()
+            logger.removeHandler(handler)
+
+    def _pump_output(self, service: str, stream: TextIO) -> None:
+        logger = self._service_logger(service)
+        try:
+            for line in stream:
+                logger.info("%s", line.rstrip("\r\n"))
+        finally:
+            stream.close()
 
     def _base_env(self) -> dict[str, str]:
         env = dict(os.environ)
@@ -54,6 +104,7 @@ class Supervisor:
         env["DOCUFORGE_DATA_ROOT"] = str(self.settings.data_root)
         env["DOCUFORGE_HOST"] = self.settings.host
         env["DOCUFORGE_PORT"] = str(self.settings.port)
+        env["DOCUFORGE_LAUNCH_ID"] = self.launch_id
         if self.settings.projects_root_override:
             env["DOCUFORGE_PROJECTS_ROOT"] = str(self.settings.projects_root_override)
         return env
@@ -88,38 +139,55 @@ class Supervisor:
         existing = self.children.get(service)
         if existing is not None and existing.poll() is None:
             return
-        handle = (self.settings.logs_dir / f"{service}.log").open(
-            "a", encoding="utf-8", buffering=1
-        )
-        self.log_handles[service] = handle
+        old_thread = self.log_threads.pop(service, None)
+        if old_thread is not None:
+            old_thread.join(timeout=1)
+        self._close_service_logger(service)
+        self._service_logger(service)
+
         creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         process = subprocess.Popen(
             self._command(service),
             cwd=self.settings.repo_root,
             env=self._base_env(),
             stdin=subprocess.DEVNULL,
-            stdout=handle,
+            stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             creationflags=creationflags,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
+        if process.stdout is None:
+            process.kill()
+            raise RuntimeError(f"Could not capture {service} output")
+        thread = threading.Thread(
+            target=self._pump_output,
+            args=(service, process.stdout),
+            name=f"docuforge-{service}-log",
+            daemon=True,
         )
         self.children[service] = process
+        self.log_threads[service] = thread
+        thread.start()
         self.logger.info("Started %s pid=%s", service, process.pid)
 
     def stop_service(self, service: str, timeout: float = 10) -> None:
         process = self.children.get(service)
-        if process is None or process.poll() is not None:
-            return
-        self.logger.info("Stopping %s pid=%s", service, process.pid)
-        process.terminate()
-        try:
-            process.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            self.logger.warning("Force-stopping unresponsive %s pid=%s", service, process.pid)
-            process.kill()
-            process.wait(timeout=5)
-        handle = self.log_handles.pop(service, None)
-        if handle:
-            handle.close()
+        if process is not None and process.poll() is None:
+            self.logger.info("Stopping %s pid=%s", service, process.pid)
+            process.terminate()
+            try:
+                process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                self.logger.warning("Force-stopping unresponsive %s pid=%s", service, process.pid)
+                process.kill()
+                process.wait(timeout=5)
+        thread = self.log_threads.pop(service, None)
+        if thread is not None:
+            thread.join(timeout=2)
+        self._close_service_logger(service)
 
     def restart_service(self, service: str) -> None:
         self.stop_service(service)
@@ -128,8 +196,13 @@ class Supervisor:
     def write_status(self) -> None:
         state = {
             "captured_at": datetime.now(UTC).isoformat(),
-            "launch_id": str(os.getpid()),
-            "supervisor": {"status": "running", "pid": os.getpid()},
+            "launch_id": self.launch_id,
+            "started_at": self.started_at.isoformat(),
+            "supervisor": {
+                "status": "running",
+                "pid": os.getpid(),
+                "create_time": self.process_create_time,
+            },
             "api": self._child_status("api"),
             "worker": self._child_status("worker"),
             "public_bind_warning": self.settings.allow_public_bind,
@@ -146,6 +219,16 @@ class Supervisor:
             "pid": process.pid,
             "exit_code": code,
         }
+
+    def discard_stale_commands(self) -> None:
+        with self.database.session() as session:
+            commands = session.scalars(
+                select(ServiceCommand).where(ServiceCommand.status.in_(("pending", "handling")))
+            ).all()
+            for command in commands:
+                command.status = "failed"
+                command.message = "Discarded during a new supervisor launch"
+                command.handled_at = datetime.now(UTC)
 
     def handle_commands(self) -> None:
         with self.database.session() as session:
@@ -193,6 +276,7 @@ class Supervisor:
                 self.settings.port,
             )
             return 2
+        self.discard_stale_commands()
         self.start_service("worker")
         self.start_service("api")
         self.write_status()
@@ -216,6 +300,8 @@ class Supervisor:
                 self.settings.runtime_dir / "services.json",
                 {
                     "captured_at": datetime.now(UTC).isoformat(),
+                    "launch_id": self.launch_id,
+                    "started_at": self.started_at.isoformat(),
                     "supervisor": {"status": "stopped", "pid": os.getpid()},
                     "api": {"status": "stopped", "pid": None},
                     "worker": {"status": "stopped", "pid": None},
