@@ -1,0 +1,63 @@
+{
+  "paragraphs": [
+    {
+      "id": "p-1",
+      "chapter": 1,
+      "text": "This synthetic test establishes the complete narration-timed documentary rendering workflow."
+    },
+    {
+      "id": "p-2",
+      "chapter": 2,
+      "text": "A mixed sequence combines typography, quote cards, maps, charts, timelines and chapter transitions."
+    }
+  ],
+  "beats": [
+    {
+      "id": "b-1",
+      "paragraphId": "p-1",
+      "text": "This synthetic test establishes the complete narration-timed documentary rendering workflow."
+    },
+    {
+      "id": "b-2",
+      "paragraphId": "p-2",
+      "text": "A mixed sequence combines typography, quote cards, maps, charts, timelines and chapter transitions."
+    }
+  ],
+  "shots": [
+    {
+      "id": "s-1",
+      "paragraphId": "p-1",
+      "beatId": "b-1",
+      "narrationSegmentId": "n-1",
+      "visualAssetId": null,
+      "visualType": "chapter_transition",
+      "text": "This synthetic test establishes the complete narration-timed documentary rendering workflow.",
+      "durationSeconds": null,
+      "locked": false
+    },
+    {
+      "id": "s-2",
+      "paragraphId": "p-2",
+      "beatId": "b-2",
+      "narrationSegmentId": "n-2",
+      "visualAssetId": null,
+      "visualType": "kinetic_text",
+      "text": "A mixed sequence combines typography, quote cards, maps, charts, timelines and chapter transitions.",
+      "durationSeconds": null,
+      "locked": false
+    }
+  ],
+  "narrationSegments": [
+    {
+      "id": "n-1",
+      "paragraphId": "p-1",
+      "recordingId": null
+    },
+    {
+      "id": "n-2",
+      "paragraphId": "p-2",
+      "recordingId": null
+    }
+  ],
+  "visualAssets": []
+}

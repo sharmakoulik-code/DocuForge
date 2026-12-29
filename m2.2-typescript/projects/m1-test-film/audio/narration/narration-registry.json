@@ -1,0 +1,37 @@
+{
+  "activeRecordingId": "f93d268f-e0e2-4e57-aca6-e56c98e9eab0",
+  "generated": [],
+  "voice": {
+    "provider": "none",
+    "voiceId": null,
+    "speed": 1
+  },
+  "recordings": [
+    {
+      "id": "ea319479-c860-4701-a5df-52f12a02b729",
+      "originalName": "m1-test-narration.wav",
+      "storedPath": "C:\\Users\\ronni\\OneDrive\\Desktop\\DocuForge-main\\DocuForge-main\\projects\\m1-test-film\\audio\\narration\\m1-test-narration.wav",
+      "sha256": "647c35eb905257a8368ab326bf38aa5af7576a461fc98ea2073bf0d2d06c72f2",
+      "durationSeconds": 60,
+      "codec": "pcm_s16le",
+      "sampleRate": 48000,
+      "channels": 1,
+      "format": "wav",
+      "importedAt": "2026-12-29T18:35:04.389Z",
+      "segmentId": null
+    },
+    {
+      "id": "f93d268f-e0e2-4e57-aca6-e56c98e9eab0",
+      "originalName": "spoken-narration.wav",
+      "storedPath": "C:\\Users\\ronni\\OneDrive\\Desktop\\DocuForge-main\\DocuForge-main\\projects\\m1-test-film\\audio\\narration\\spoken-narration.wav",
+      "sha256": "d4fdcc8f932e3566c0b851070255cf8da5e653a6eef66c5d122896ba5bb0aa61",
+      "durationSeconds": 77.04,
+      "codec": "pcm_s16le",
+      "sampleRate": 24000,
+      "channels": 1,
+      "format": "wav",
+      "importedAt": "2026-12-29T18:52:44.325Z",
+      "segmentId": null
+    }
+  ]
+}
