@@ -20,7 +20,7 @@ Implemented and real:
 
 Not implemented in M1: AI planning, research, script generation, storyboards, TTS, visual production, timeline editing, rendering, publishing or model downloads. The interface labels these later milestones as unavailable rather than simulating them.
 
-## Windows setup
+## Windows quick start
 
 Requirements:
 
@@ -28,23 +28,24 @@ Requirements:
 - 64-bit Python 3.11 or newer
 - Node.js 22.12 or newer (Node 24 LTS is supported)
 - Google Chrome
+- Git, when cloning instead of downloading a ZIP
 - FFmpeg/ffprobe are detected but not required for M1 project management
 
-From PowerShell in the repository:
+Clone the latest `main` branch into a normal local folder. A folder outside OneDrive is recommended to avoid synchronization and file-lock delays:
 
 ```powershell
-.\scripts\setup-docuforge.ps1
+cd $HOME
+git clone --branch main https://github.com/sharmakoulik-code/DocuForge.git DocuForge
+cd .\DocuForge
 ```
 
-The setup script installs only the approved pinned M1 packages, skips Playwright's browser download, and builds the frontend. It does not install models or external services.
+Then double-click **`SETUP-DOCUFORGE.cmd`** in the repository root. It validates the download and tool versions, installs only the approved pinned M1 packages, skips Playwright's browser download, checks the Python environment, and builds the frontend. It does not install models or external services.
+
+If setup does not complete, double-click **`DIAGNOSE-DOCUFORGE.cmd`** and use its local preflight report. Do not continue from an older download that has no `scripts` folder.
 
 ## One-click launch
 
-Double-click:
-
-```text
-scripts\start-docuforge.cmd
-```
+Double-click **`START-DOCUFORGE.cmd`** in the repository root.
 
 The launcher:
 
@@ -122,5 +123,6 @@ npm run test:e2e
 - [`docs/planning/dependency-attribution-register.csv`](docs/planning/dependency-attribution-register.csv)
 - [`docs/M1-DEPENDENCY-INVENTORY.csv`](docs/M1-DEPENDENCY-INVENTORY.csv)
 - [`docs/M1-ACCEPTANCE.md`](docs/M1-ACCEPTANCE.md)
+- [`docs/M1.1-HARDENING.md`](docs/M1.1-HARDENING.md)
 
 Project files are the source of truth. SQLite is only an index, queue/control store and settings database.

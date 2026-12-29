@@ -75,9 +75,9 @@ export default function App() {
           <div><span>DOCUFORGE / M1</span><strong>{pageTitles[page]}</strong></div>
           <div className="topbar-actions">
             <div className="connection-pill"><Wifi size={14} /><span>Local</span><i /></div>
-            <button className="icon-button" aria-label="Help" title="M1 foundation: later studios remain locked"><CircleHelp /></button>
-            <button className="icon-button" aria-label="Notifications" title="No unread system notices"><Bell /></button>
-            <div className="profile-mark">KS</div>
+            <button className="icon-button" aria-label="Help is not available in M1" title="Help centre is planned for a later milestone" disabled><CircleHelp /></button>
+            <button className="icon-button" aria-label="Notifications are not available in M1" title="Notifications are planned for a later milestone" disabled><Bell /></button>
+            <div className="profile-mark" title="Private local studio">DF</div>
           </div>
         </header>
         {meta.data.public_bind_warning && <div className="public-warning">Development preview override active — normal Windows use binds only to 127.0.0.1.</div>}

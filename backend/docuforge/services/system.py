@@ -17,6 +17,7 @@ import cpuinfo
 import psutil
 
 from ..files import atomic_write_json, read_json_file, validate_path_segment
+from ..volume_identity import current_windows_volume_id
 from .settings import SettingsService
 
 ProgressCallback = Callable[[int, int, str], None]
@@ -132,9 +133,17 @@ class SystemService:
     def _windows_volumes(self) -> list[dict[str, Any]]:
         script = (
             "$ErrorActionPreference='Stop';"
-            "@(Get-CimInstance Win32_LogicalDisk | Select-Object DeviceID,VolumeName,"
-            "FileSystem,Size,FreeSpace,DriveType,VolumeSerialNumber) | "
-            "ConvertTo-Json -Depth 3 -Compress"
+            "@((Get-CimInstance Win32_LogicalDisk) | ForEach-Object {"
+            "$logical=$_;"
+            "$letter=$logical.DeviceID.TrimEnd(':');"
+            "$partition=Get-Partition -DriveLetter $letter -ErrorAction SilentlyContinue | "
+            "Select-Object -First 1;"
+            "$disk=if($partition){$partition | Get-Disk -ErrorAction SilentlyContinue}else{$null};"
+            "[PSCustomObject]@{DeviceID=$logical.DeviceID;VolumeName=$logical.VolumeName;"
+            "FileSystem=$logical.FileSystem;Size=$logical.Size;FreeSpace=$logical.FreeSpace;"
+            "DriveType=$logical.DriveType;VolumeSerialNumber=$logical.VolumeSerialNumber;"
+            "BusType=if($disk){[string]$disk.BusType}else{$null}}"
+            "}) | ConvertTo-Json -Depth 3 -Compress"
         )
         data = _powershell_json(script)
         if data is None:
@@ -148,9 +157,23 @@ class SystemService:
             drive_type = int(item.get("DriveType") or 0)
             serial = str(item.get("VolumeSerialNumber") or "unknown")
             device_id = str(item.get("DeviceID") or "")
+            bus_type = str(item.get("BusType") or "unknown").casefold()
+            stable_id = current_windows_volume_id(mount)
+            fallback_identity = hashlib.sha256(
+                "|".join(
+                    (
+                        serial.casefold(),
+                        str(item.get("VolumeName") or "").casefold(),
+                        str(item.get("FileSystem") or "").casefold(),
+                        str(total),
+                    )
+                ).encode()
+            ).hexdigest()[:24]
+            volume_id = stable_id or f"windows-fingerprint-{fallback_identity}"
+            external_buses = {"usb", "sd", "mmc", "1394", "ieee 1394", "thunderbolt"}
             result.append(
                 {
-                    "volume_id": f"windows-{serial}-{device_id.replace(':', '')}",
+                    "volume_id": volume_id,
                     "label": item.get("VolumeName") or device_id,
                     "mount_point": mount,
                     "filesystem": item.get("FileSystem") or "unknown",
@@ -158,21 +181,28 @@ class SystemService:
                     "total_bytes": total,
                     "free_bytes": free,
                     "used_percent": round(((total - free) / total * 100), 1) if total else 0,
-                    "is_external": drive_type in {2, 5},
+                    "is_external": drive_type == 2 or bus_type in external_buses,
                     "is_removable": drive_type == 2,
-                    "identity_confidence": "volume-serial",
+                    "bus_type": bus_type,
+                    "identity_confidence": ("volume-guid" if stable_id else "volume-fingerprint"),
                     "writable": os.access(mount, os.W_OK),
                 }
             )
         return result
 
-    def select_volume(self, volume_id: str, folder_name: str) -> dict[str, Any]:
+    def select_volume(
+        self, volume_id: str, folder_name: str, *, allow_internal: bool = False
+    ) -> dict[str, Any]:
         validate_path_segment(folder_name)
         selected = next((item for item in self.volumes() if item["volume_id"] == volume_id), None)
         if selected is None:
             raise LookupError("Volume is no longer available")
         if not selected["writable"]:
             raise PermissionError("Volume is not writable by DocuForge")
+        if not selected["is_external"] and not allow_internal:
+            raise PermissionError(
+                "This volume is reported as internal; explicit confirmation is required"
+            )
         data_root = Path(selected["mount_point"]) / folder_name
         data_root.mkdir(parents=True, exist_ok=True)
         marker_path = data_root / ".docuforge-volume.json"
@@ -197,7 +227,10 @@ class SystemService:
         projects_root = data_root / "projects"
         projects_root.mkdir(parents=True, exist_ok=True)
         return self.settings_service.set_storage(
-            root=projects_root, volume_id=volume_id, marker_id=marker_id
+            root=projects_root,
+            volume_id=volume_id,
+            marker_id=marker_id,
+            folder_name=folder_name,
         )
 
     def resource_snapshot(self) -> dict[str, Any]:

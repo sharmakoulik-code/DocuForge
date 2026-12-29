@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 from pathlib import Path
 
 from docuforge.config import AppSettings
 from docuforge.main import create_app
+from docuforge.schemas import ProjectPatch
+from docuforge.services.projects import ProjectRevisionConflictError
 
 
 def _create(test_app, topic: str = "Café\r\nKolkata's documentary history") -> dict:
@@ -70,6 +74,50 @@ def test_patch_preserves_unknown_fields_and_rejects_stale_tab(test_app) -> None:
     assert stale.status_code == 409
     assert stale.json()["error"]["code"] == "REVISION_CONFLICT"
     assert path.read_bytes() == before
+
+
+def test_simultaneous_edits_allow_exactly_one_writer(test_app, monkeypatch) -> None:
+    from docuforge.services import projects as projects_module
+
+    project = _create(test_app, "Concurrent edit safety")
+    service = test_app.client.app.state.context.projects
+    original_write = projects_module.atomic_write_json
+    first_in_write = threading.Event()
+
+    def slow_first_write(path: Path, value: dict) -> bytes:
+        if value.get("revision") == 2 and threading.current_thread().name == "first-writer":
+            first_in_write.set()
+            time.sleep(0.15)
+        return original_write(path, value)
+
+    monkeypatch.setattr(projects_module, "atomic_write_json", slow_first_write)
+    successes: list[str] = []
+    conflicts: list[str] = []
+
+    def edit(title: str) -> None:
+        try:
+            result = service.patch(
+                project["project_id"],
+                ProjectPatch(expected_revision=1, title=title),
+            )
+            successes.append(result.title)
+        except ProjectRevisionConflictError as exc:
+            conflicts.append(str(exc))
+
+    first = threading.Thread(target=edit, args=("First writer",), name="first-writer")
+    second = threading.Thread(target=edit, args=("Second writer",), name="second-writer")
+    first.start()
+    assert first_in_write.wait(timeout=2)
+    second.start()
+    first.join(timeout=3)
+    second.join(timeout=3)
+
+    assert not first.is_alive() and not second.is_alive()
+    assert successes == ["First writer"]
+    assert len(conflicts) == 1
+    manifest = json.loads(_manifest(test_app, project["project_id"]).read_text(encoding="utf-8"))
+    assert manifest["revision"] == 2
+    assert manifest["title"] == "First writer"
 
 
 def test_malformed_and_oversized_requests_leave_file_untouched(test_app) -> None:

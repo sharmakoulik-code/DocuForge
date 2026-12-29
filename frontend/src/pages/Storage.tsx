@@ -14,10 +14,14 @@ export function StorageManager() {
     refetchInterval: 5000,
   });
   const select = useMutation({
-    mutationFn: (volume: Volume) =>
+    mutationFn: ({ volume, allowInternal }: { volume: Volume; allowInternal: boolean }) =>
       api("/api/v1/storage/select", {
         method: "POST",
-        body: jsonBody({ volume_id: volume.volume_id, folder_name: folderName }),
+        body: jsonBody({
+          volume_id: volume.volume_id,
+          folder_name: folderName,
+          allow_internal: allowInternal,
+        }),
       }),
     onSuccess: async () => {
       await Promise.all([
@@ -61,14 +65,19 @@ export function StorageManager() {
             <article className="volume-card" key={volume.volume_id}>
               <div className="volume-icon">{volume.is_external ? <Usb /> : <HardDrive />}</div>
               <div className="volume-main">
-                <div className="volume-title"><div><strong>{volume.label}</strong><span>{volume.mount_point} · {volume.filesystem}</span></div><div className="volume-tags">{volume.is_external && <em>External</em>}<em>{volume.identity_confidence}</em></div></div>
+                <div className="volume-title"><div><strong>{volume.label}</strong><span>{volume.mount_point} · {volume.filesystem}</span></div><div className="volume-tags"><em>{volume.is_external ? "External" : "Internal"}</em><em>{volume.identity_confidence}</em></div></div>
                 <Meter value={volume.used_percent} label="Volume used" />
                 <div className="volume-stats"><span>{formatBytes(volume.free_bytes)} free</span><span>{formatBytes(volume.total_bytes)} total</span></div>
               </div>
               <button
                 className="button secondary"
                 disabled={!volume.writable || select.isPending || configuration?.volume_id === volume.volume_id}
-                onClick={() => select.mutate(volume)}
+                onClick={() => {
+                  const allowInternal = volume.is_external || window.confirm(
+                    "Windows reports this as an internal volume. DocuForge recommends an external SSD. Use it anyway?",
+                  );
+                  if (allowInternal) select.mutate({ volume, allowInternal: !volume.is_external });
+                }}
               >
                 {configuration?.volume_id === volume.volume_id ? "Selected" : volume.writable ? "Use this volume" : "Read-only"}
               </button>

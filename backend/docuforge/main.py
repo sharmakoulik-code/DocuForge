@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
+import psutil
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
@@ -31,13 +32,14 @@ from .schemas import (
 )
 from .services.jobs import JobNotFoundError, JobService
 from .services.projects import (
+    ProjectBusyError,
     ProjectNotFoundError,
     ProjectReadOnlyError,
     ProjectRevisionConflictError,
     ProjectService,
     StorageNotConfiguredError,
 )
-from .services.settings import RevisionConflictError, SettingsService
+from .services.settings import RevisionConflictError, SettingsBusyError, SettingsService
 from .services.system import SystemService
 
 
@@ -55,6 +57,28 @@ def _error(status: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, "message": message})
 
 
+def _supervisor_process_is_current(settings: AppSettings, stored: dict[str, Any]) -> bool:
+    expected_launch_id = settings.launch_id
+    supervisor = stored.get("supervisor")
+    if (
+        not expected_launch_id
+        or stored.get("launch_id") != expected_launch_id
+        or not isinstance(supervisor, dict)
+        or supervisor.get("status") != "running"
+        or not isinstance(supervisor.get("pid"), int)
+        or not isinstance(supervisor.get("create_time"), (int, float))
+    ):
+        return False
+    try:
+        process = psutil.Process(supervisor["pid"])
+        return (
+            process.is_running()
+            and abs(process.create_time() - float(supervisor["create_time"])) < 0.01
+        )
+    except (psutil.Error, OSError):
+        return False
+
+
 def _service_status(settings: AppSettings) -> dict[str, Any]:
     status_path = settings.runtime_dir / "services.json"
     state: dict[str, Any] = {
@@ -68,6 +92,14 @@ def _service_status(settings: AppSettings) -> dict[str, Any]:
             stored, _ = read_json_file(status_path, max_bytes=128_000)
             state.update(stored)
             state["api"] = {"status": "running", "pid": os.getpid()}
+            stored_supervisor = stored.get("supervisor")
+            if (
+                isinstance(stored_supervisor, dict)
+                and stored_supervisor.get("status") == "running"
+                and not _supervisor_process_is_current(settings, stored)
+            ):
+                state["supervisor"] = {"status": "stale", "pid": None}
+                state["worker"] = {"status": "unknown", "pid": None}
         except (OSError, ValueError):
             state["supervisor"] = {"status": "status_unreadable", "pid": None}
     return state
@@ -169,7 +201,11 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
 
     @app.get("/api/v1/projects")
     def list_projects() -> dict:
-        return {"projects": [item.model_dump(mode="json") for item in context.projects.scan()]}
+        try:
+            projects = context.projects.scan()
+        except ProjectBusyError as exc:
+            raise _error(503, "PROJECTS_BUSY", str(exc)) from exc
+        return {"projects": [item.model_dump(mode="json") for item in projects]}
 
     @app.post("/api/v1/projects", status_code=201)
     def create_project(payload: ProjectCreate, response: Response) -> dict:
@@ -177,6 +213,8 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
             project = context.projects.create(payload)
         except StorageNotConfiguredError as exc:
             raise _error(409, "STORAGE_NOT_CONFIGURED", str(exc)) from exc
+        except ProjectBusyError as exc:
+            raise _error(503, "PROJECTS_BUSY", str(exc)) from exc
         except (OSError, ValueError) as exc:
             raise _error(400, "PROJECT_CREATE_FAILED", str(exc)) from exc
         response.headers["ETag"] = f'"{project.revision}"'
@@ -201,12 +239,17 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
             raise _error(409, "PROJECT_READ_ONLY", str(exc)) from exc
         except ProjectRevisionConflictError as exc:
             raise _error(409, "REVISION_CONFLICT", str(exc)) from exc
+        except ProjectBusyError as exc:
+            raise _error(503, "PROJECTS_BUSY", str(exc)) from exc
         response.headers["ETag"] = f'"{project.revision}"'
         return project.model_dump(mode="json")
 
     @app.get("/api/v1/settings")
     def get_settings() -> dict:
-        return context.settings_service.get_user_settings().model_dump()
+        try:
+            return context.settings_service.get_user_settings().model_dump()
+        except SettingsBusyError as exc:
+            raise _error(503, "SETTINGS_BUSY", str(exc)) from exc
 
     @app.put("/api/v1/settings")
     def put_settings(payload: UserSettingsPatch, response: Response) -> dict:
@@ -214,6 +257,8 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
             updated = context.settings_service.update_user_settings(payload)
         except RevisionConflictError as exc:
             raise _error(409, "REVISION_CONFLICT", str(exc)) from exc
+        except SettingsBusyError as exc:
+            raise _error(503, "SETTINGS_BUSY", str(exc)) from exc
         response.headers["ETag"] = f'"{updated.revision}"'
         return updated.model_dump()
 
@@ -227,11 +272,17 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
     @app.post("/api/v1/storage/select")
     def select_storage(payload: StorageSelectRequest) -> dict:
         try:
-            configuration = context.system.select_volume(payload.volume_id, payload.folder_name)
+            configuration = context.system.select_volume(
+                payload.volume_id,
+                payload.folder_name,
+                allow_internal=payload.allow_internal,
+            )
         except LookupError as exc:
             raise _error(404, "VOLUME_NOT_FOUND", str(exc)) from exc
         except PermissionError as exc:
             raise _error(403, "VOLUME_NOT_WRITABLE", str(exc)) from exc
+        except SettingsBusyError as exc:
+            raise _error(503, "SETTINGS_BUSY", str(exc)) from exc
         except (OSError, RuntimeError, ValueError) as exc:
             raise _error(400, "STORAGE_SELECTION_FAILED", str(exc)) from exc
         context.projects.scan()
